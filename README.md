@@ -42,7 +42,7 @@ pip install -r requirements.txt
 open ~/Applications/ScreenLog.app
 ```
 
-`install-local-app.sh` は `~/Applications/ScreenLog.app` に固定配置する。`ScreenLog Local Developer ID` というローカル署名IDがある場合は自動で使う。別の配置先にしたい場合は `SCREENLOG_APP_DEST=/path/to/ScreenLog.app ./scripts/install-local-app.sh` を使う。
+`install-local-app.sh` は `~/Applications/ScreenLog.app` に固定配置する。`ScreenLog Local Developer ID` というローカル署名IDがある場合は自動で使う（キーチェーン上で「信頼されていない」表示でも使う。Mac移行などで信頼設定だけ外れても署名と画面収録の権限には影響しないため）。別の配置先にしたい場合は `SCREENLOG_APP_DEST=/path/to/ScreenLog.app ./scripts/install-local-app.sh` を使う。
 
 ログイン時に自動起動したい場合:
 

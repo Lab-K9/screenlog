@@ -11,7 +11,10 @@ BACKUP=""
 cd "$PROJECT_DIR"
 
 if [ -z "${SCREENLOG_CODESIGN_IDENTITY:-}" ]; then
-    if security find-identity -v -p codesigning | grep -q '"ScreenLog Local Developer ID"'; then
+    # Do not pass -v: a self-signed identity is reported as CSSMERR_TP_NOT_TRUSTED
+    # when its keychain trust setting is missing (e.g. after a Mac migration), but
+    # codesign and the screen-recording permission do not depend on that trust.
+    if security find-identity -p codesigning | grep -q '"ScreenLog Local Developer ID"'; then
         export SCREENLOG_CODESIGN_IDENTITY="ScreenLog Local Developer ID"
     fi
 fi
