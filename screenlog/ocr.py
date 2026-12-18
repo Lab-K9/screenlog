@@ -26,15 +26,18 @@ def extract_image_text(image) -> OCRResult:
         texts = []
         total_confidence = 0.0
         remaining = 20000
-        for observation in (request.results() or [])[:500]:
+        observations = request.results() or []
+        if len(observations) > 500:
+            raise RuntimeError("Vision OCR inspection limit exceeded")
+        for observation in observations:
             candidates = observation.topCandidates_(1)
             if not candidates:
-                continue
+                raise RuntimeError("Vision OCR could not inspect every observation")
             candidate = candidates[0]
-            text = candidate.string()[:remaining]
+            text = candidate.string()
+            if len(text) > remaining:
+                raise RuntimeError("Vision OCR inspection limit exceeded")
             texts.append(text)
             total_confidence += candidate.confidence()
             remaining -= len(text)
-            if remaining <= 0:
-                break
         return OCRResult("\n".join(texts), total_confidence / len(texts) if texts else None)

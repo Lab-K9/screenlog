@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from math import isfinite
 from uuid import uuid4
 
 from .images import frames_similar
@@ -110,6 +111,11 @@ class CaptureRecorder:
             if AUTH_TEXT.search(result.text):
                 return self._excluded(previous, timestamp, "authentication")
             quality = classify_capture(result.text, screen_recording_allowed=True)
+            if quality["capture_status"] != "ok":
+                return self._excluded(previous, timestamp, quality["capture_status"])
+            confidence = result.confidence
+            if confidence is None or not isfinite(confidence) or not 0 < confidence <= 1:
+                return self._excluded(previous, timestamp, "ocr_unverified")
             entry = create_log_entry(
                 target.app or target.bundle_id, target.title, result.text, result.confidence, timestamp,
                 window_context=apply_capture_quality(target.log_context(), quality),
@@ -118,9 +124,9 @@ class CaptureRecorder:
             saved = self.save(image, timestamp)
             if not saved:
                 return self._excluded(previous, timestamp, failure)
-            entry["image_path"] = saved
+            entry["image_path"] = saved.path
             entry["frame_id"] = uuid4().hex
-            self._baseline = target, signature, entry
+            self._baseline = target, saved.signature, entry
             return self._advance(previous, entry, timestamp, reason="captured")
         except Exception:
             return self._excluded(previous, timestamp, failure)

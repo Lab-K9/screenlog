@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 from screenlog.logger import create_log_entry, read_log_entries, write_log_entry
+from screenlog.frames import SavedFrame
 from screenlog.ocr import OCRResult
 from screenlog.privacy import Decision, WindowTarget
 from screenlog.recorder import CaptureRecorder, should_flush_entry
@@ -19,7 +20,7 @@ class RecorderTests(unittest.TestCase):
         self.guard = Mock(return_value=Decision("ready", TARGET))
         self.frame = Mock(return_value=bytes(1024))
         self.ocr = Mock(return_value=OCRResult("example OCR", 0.9))
-        self.save = Mock(return_value="test.jpg")
+        self.save = Mock(side_effect=lambda image, stamp: SavedFrame("test.jpg", bytes(image)))
         self.recorder = CaptureRecorder(
             guard=self.guard, frame=self.frame, thumbnail=lambda frame: frame,
             ocr=self.ocr, save=self.save,

@@ -2,6 +2,7 @@
 
 import os
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,6 +11,12 @@ from .privacy import WindowTarget
 
 
 PROBE_MAX_PIXELS = 384
+
+
+@dataclass(frozen=True)
+class SavedFrame:
+    path: str
+    signature: bytes
 
 
 def _await_result(register, timeout: float = 2.0):
@@ -107,7 +114,7 @@ def thumbnail(image) -> bytes:
     return bytes(pixels)
 
 
-def save_jpeg(image, timestamp, directory: Path) -> str:
+def save_jpeg(image, timestamp, directory: Path) -> SavedFrame:
     import Quartz
     from Foundation import NSMutableData
 
@@ -131,6 +138,11 @@ def save_jpeg(image, timestamp, directory: Path) -> str:
     )
     if not Quartz.CGImageDestinationFinalize(encoder):
         raise OSError("Cannot encode JPEG")
+    source = Quartz.CGImageSourceCreateWithData(data, None)
+    encoded = Quartz.CGImageSourceCreateImageAtIndex(source, 0, None) if source is not None else None
+    if encoded is None:
+        raise OSError("Cannot decode encoded JPEG")
+    signature = thumbnail(encoded)
     try:
         descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(descriptor, "wb") as stream:
@@ -138,4 +150,4 @@ def save_jpeg(image, timestamp, directory: Path) -> str:
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
-    return str(destination)
+    return SavedFrame(str(destination), signature)

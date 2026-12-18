@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 from screenlog.activity import ActivityService, Timeline
 from screenlog.logger import write_log_entry
+from screenlog.frames import SavedFrame
 from screenlog.ocr import OCRResult
 from screenlog.runtime import load_runtime_settings
 
@@ -100,7 +101,7 @@ class OrcaScopeTests(unittest.TestCase):
 
             def save_image(frame, timestamp):
                 image_path.write_bytes(frame)
-                return str(image_path)
+                return SavedFrame(str(image_path), frame)
 
             service._recorder.save = Mock(side_effect=save_image)
 

@@ -15,17 +15,8 @@ class DoctorTests(unittest.TestCase):
             checked_at = datetime.fromisoformat("2026-06-17T10:10:00+09:00")
             modified_at = checked_at - timedelta(seconds=30)
 
-            with patch("screenlog.doctor.get_window_context") as context_mock:
-                context_mock.return_value = {
-                    "focused_app": "Codex",
-                    "focused_title": "Codex",
-                    "working_app": "Codex",
-                    "working_title": "Codex",
-                    "window_id": 1,
-                    "capture_mode": "working_window",
-                    "selection_reason": "focused_app_visible_window",
-                    "top_windows": [],
-                }
+            with patch("screenlog.doctor.WindowGuard.from_settings") as guard:
+                guard.return_value.return_value.status = "allowlist_required"
                 report = build_doctor_report(
                     now=checked_at,
                     latest_log_path=log_path,
@@ -39,8 +30,8 @@ class DoctorTests(unittest.TestCase):
         self.assertLess(report["latest_log"]["age_seconds"], 300)
 
     def test_report_marks_permission_denied(self):
-        with patch("screenlog.doctor.get_window_context") as context_mock:
-            context_mock.return_value = {}
+        with patch("screenlog.doctor.WindowGuard.from_settings") as guard:
+            guard.return_value.return_value.status = "allowlist_required"
             report = build_doctor_report(
                 now=datetime.fromisoformat("2026-06-17T10:10:00+09:00"),
                 latest_log_path=None,
@@ -62,12 +53,8 @@ class DoctorTests(unittest.TestCase):
             checked_at = datetime.fromisoformat("2026-06-17T10:10:00+09:00")
             modified_at = checked_at - timedelta(seconds=30)
 
-            with patch("screenlog.doctor.get_window_context") as context_mock:
-                context_mock.return_value = {
-                    "focused_app": "Codex",
-                    "working_app": "Codex",
-                    "top_windows": [],
-                }
+            with patch("screenlog.doctor.WindowGuard.from_settings") as guard:
+                guard.return_value.return_value.status = "allowlist_required"
                 report = build_doctor_report(
                     now=checked_at,
                     latest_log_path=log_path,

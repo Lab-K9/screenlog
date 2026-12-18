@@ -119,7 +119,7 @@ def _window_title_if_safe(ax, application) -> tuple[str, str | None]:
         return "authentication", None
 
     # Do not query AXValue, descriptions, selected text or any keyboard data.
-    pending = [window, focused]
+    pending = [window] if window == focused else [window, focused]
     remaining = 160
     deadline = time.monotonic() + 0.20
     while pending:
@@ -135,21 +135,44 @@ def _window_title_if_safe(ax, application) -> tuple[str, str | None]:
         }:
             return "authentication", None
         children = _ax_value(ax, element, "AXChildren")
-        if children is not None:
+        if children is None and role not in {
+            "AXStaticText", "AXTextField", "AXButton", "AXCheckBox", "AXRadioButton",
+            "AXImage", "AXSlider", "AXProgressIndicator",
+        }:
+            return "ax_children_unavailable", None
+        if element == window and not children:
+            return "ax_children_unavailable", None
+        if children:
             if len(children) > remaining:
                 return "target_unknown", None
             pending.extend(children)
         remaining -= 1
+    if time.monotonic() > deadline:
+        return "target_unknown", None
     return "ready", title
 
 
 class WindowGuard:
-    def __init__(self, allowed: frozenset[str], excluded: frozenset[str], idle_threshold: int):
+    def __init__(
+        self, allowed: frozenset[str], excluded: frozenset[str], idle_threshold: int,
+        *, policy_status: str | None = None, permission_checker=None,
+    ):
         self.allowed = frozenset(value.casefold() for value in allowed)
         self.excluded = frozenset(value.casefold() for value in excluded)
         self.idle_threshold = idle_threshold
+        self.policy_status = policy_status
+        self.permission_checker = permission_checker
+
+    @classmethod
+    def from_settings(cls, settings, *, permission_checker=None):
+        return cls(
+            settings.allowed_bundle_ids, settings.excluded_bundle_ids, settings.idle_threshold_seconds,
+            policy_status=settings.app_policy_status, permission_checker=permission_checker,
+        )
 
     def __call__(self) -> Decision:
+        if self.policy_status is not None:
+            return Decision(self.policy_status)
         status = session_status(self.idle_threshold)
         if status != "ready":
             return Decision(status)
@@ -172,7 +195,8 @@ class WindowGuard:
                     or any(part in key for part in DENIED_BUNDLE_PARTS)
                 ):
                     return Decision("app_excluded")
-                permission = screen_recording_preflight()
+                check_permission = self.permission_checker or screen_recording_preflight
+                permission = check_permission()
                 if permission is not True:
                     return Decision("screen_permission_denied" if permission is False else "screen_permission_unknown")
                 if not ax.AXIsProcessTrusted():

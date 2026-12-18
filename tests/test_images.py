@@ -20,7 +20,7 @@ from screenlog.images import (
 )
 from screenlog.logger import cleanup_old_logs
 from screenlog.ocr import OCRResult
-from screenlog.frames import save_jpeg, thumbnail
+from screenlog.frames import SavedFrame, save_jpeg, thumbnail
 from screenlog.privacy import Decision, WindowTarget
 from screenlog.recorder import CaptureRecorder
 from screenlog.runtime import load_runtime_settings
@@ -166,11 +166,11 @@ class InMemoryImageCycleTests(unittest.TestCase):
             root = Path(tmp)
             attempts = []
 
-            def save(image, stamp):
+            def save(src, stamp):
                 attempts.append(stamp)
                 if len(attempts) == 1:
                     raise OSError("private path")
-                return str(root / "success.jpg")
+                return SavedFrame(str(root / "success.jpg"), bytes(src))
 
             recorder = CaptureRecorder(
                 guard=lambda: Decision("ready", WindowTarget("org.example.synthetic", 2, 5, "Test")),
@@ -257,7 +257,8 @@ class ImageDoctorTests(unittest.TestCase):
             (images_dir / "2026-09-20" / "a.jpg").write_bytes(b"x" * 100)
             (images_dir / "2026-10-01" / "b.jpg").write_bytes(b"x" * 50)
 
-            with patch("screenlog.doctor.get_window_context", return_value={}):
+            with patch("screenlog.doctor.WindowGuard.from_settings") as guard:
+                guard.return_value.return_value.status = "allowlist_required"
                 report = build_doctor_report(
                     now=datetime.fromisoformat("2026-10-01T10:00:00+09:00"),
                     latest_log_path=None,

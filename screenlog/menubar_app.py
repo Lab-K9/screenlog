@@ -142,6 +142,10 @@ class ScreenLogApp(rumps.App):
             return "記録中"
         if status in {"screen_permission_denied", "screen_permission_unknown", "accessibility_denied"}:
             return "権限の確認が必要"
+        if status == "ax_children_unavailable":
+            return "画面取得なし（窓の中身を確認できません）"
+        if status in {"empty_ocr", "ocr_failed", "ocr_unverified", "suspicious_menu_only"}:
+            return "画面取得なし（OCRで内容を確認できません）"
         if status == "idle":
             return "離席中"
         return "画面取得なし"

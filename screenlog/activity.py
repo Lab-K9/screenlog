@@ -55,7 +55,7 @@ class ActivityService:
         self.timeline = timeline or Timeline(CONFIG_DIR / "events")
         self.app_policy_status = settings.app_policy_status
         self._probe_seconds = settings.interval
-        self._guard = WindowGuard(settings.allowed_bundle_ids, settings.excluded_bundle_ids, settings.idle_threshold_seconds)
+        self._guard = WindowGuard.from_settings(settings)
         self._recording = threading.Lock()
         self._paused = threading.Event()
         self._last_probe: datetime | None = None
@@ -79,8 +79,6 @@ class ActivityService:
     def guard(self):
         if self._paused.is_set():
             return Decision("paused")
-        if self.app_policy_status is not None:
-            return Decision(self.app_policy_status)
         decision = self._guard()
         return Decision("paused") if self._paused.is_set() else decision
 

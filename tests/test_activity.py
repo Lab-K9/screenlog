@@ -2,6 +2,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
+from screenlog.frames import SavedFrame
 from screenlog.ocr import OCRResult
 from screenlog.recorder import CaptureRecorder
 from screenlog.privacy import Decision, WindowTarget
@@ -14,7 +15,7 @@ TARGET = WindowTarget("org.example.synthetic", 42, 13, "Test window")
 class ActivityTests(unittest.TestCase):
     def test_unchanged_probe_keeps_duration_without_running_ocr_or_saving(self):
         ocr = Mock(return_value=OCRResult("synthetic", 0.9))
-        save = Mock(return_value="synthetic.jpg")
+        save = Mock(return_value=SavedFrame("synthetic.jpg", bytes(1024)))
         probe = Mock(return_value=bytes(1024))
         full_frame = Mock(return_value="full synthetic frame")
         recorder = CaptureRecorder(
@@ -54,7 +55,7 @@ class TimelineTests(unittest.TestCase):
                 guard=guard, frame=lambda target: bytes(1024),
                 thumbnail=lambda frame: frame,
                 ocr=lambda frame: OCRResult("synthetic OCR", 0.8),
-                save=lambda frame, stamp: "test.jpg",
+                save=lambda frame, stamp: SavedFrame("test.jpg", bytes(frame)),
             )
             first = activity.sample(None, NOW)
             second = activity.sample(first.current_entry, NOW + timedelta(seconds=10))

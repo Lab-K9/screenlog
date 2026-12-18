@@ -7,14 +7,22 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .config import DEFAULT_FLUSH_INTERVAL, DEFAULT_INTERVAL, get_config
+from .config import get_config
 from .images import get_images_dir, image_usage
 from .logger import get_log_dir
 from .permissions import screen_recording_preflight
-from .window import get_window_context
+from .privacy import WindowGuard
+from .runtime import load_runtime_settings
 
 
 _USE_LATEST_LOG = object()
+_PUBLIC_CAPTURE_STATUSES = {
+    "ok", "empty_ocr", "suspicious_menu_only", "screen_permission_denied", "screen_permission_unknown",
+    "accessibility_denied", "capture_failed", "probe_failed", "ocr_failed", "ocr_unverified",
+    "image_write_failed", "target_unknown", "target_changed", "ax_children_unavailable", "session_unknown",
+    "idle_unknown", "idle", "locked_or_asleep", "authentication", "app_excluded",
+    "no_allowed_apps", "allowlist_required", "invalid_allowlist", "paused",
+}
 
 
 def _latest_log_file() -> Path | None:
@@ -79,18 +87,19 @@ def build_doctor_report(
     now: datetime | None = None,
     latest_log_path: Path | None | object = _USE_LATEST_LOG,
     latest_log_modified_at: datetime | None = None,
-    screen_permission_checker=screen_recording_preflight,
+    screen_permission_checker=None,
     config: dict[str, Any] | None = None,
     images_dir: Path | None = None,
 ) -> dict[str, Any]:
     """現在のScreenLog診断レポートを作る。"""
     checked_at = (now or datetime.now().astimezone()).astimezone()
     runtime_config = get_config() if config is None else config
-    interval = int(runtime_config.get("interval", DEFAULT_INTERVAL))
-    flush_interval = int(runtime_config.get("flush_interval", DEFAULT_FLUSH_INTERVAL))
-    stale_threshold = max(interval, flush_interval) * 2
+    settings = load_runtime_settings(runtime_config)
+    stale_threshold = max(settings.interval, settings.flush_interval) * 2
+    permission_check = screen_permission_checker or screen_recording_preflight
+    screen_recording_allowed = permission_check()
+    decision = WindowGuard.from_settings(settings, permission_checker=lambda: screen_recording_allowed)()
 
-    context = get_window_context()
     if latest_log_path is _USE_LATEST_LOG:
         latest_log = _latest_log_file()
     elif latest_log_path is None:
@@ -120,23 +129,13 @@ def build_doctor_report(
         }
 
     latest_entry = _latest_log_entry(latest_log) if latest_log is not None else None
+    status = latest_entry.get("capture_status") if latest_entry else None
     latest_capture_status = (
-        str(latest_entry.get("capture_status"))
-        if latest_entry and latest_entry.get("capture_status") is not None
-        else None
+        status if isinstance(status, str) and status in _PUBLIC_CAPTURE_STATUSES
+        else "unknown" if status is not None else None
     )
-    latest_capture_suspicious = (
-        bool(latest_entry.get("is_suspicious"))
-        if latest_entry and latest_entry.get("is_suspicious") is not None
-        else None
-    )
-    latest_capture_error = (
-        str(latest_entry.get("capture_error"))
-        if latest_entry and latest_entry.get("capture_error") is not None
-        else None
-    )
-
-    screen_recording_allowed = screen_permission_checker()
+    suspicious = latest_entry.get("is_suspicious") if latest_entry else None
+    latest_capture_suspicious = suspicious if isinstance(suspicious, bool) else None
     log_age = latest_log_info.get("age_seconds") if latest_log_info else None
 
     return {
@@ -152,17 +151,10 @@ def build_doctor_report(
         "stale_threshold_seconds": stale_threshold,
         "latest_capture_status": latest_capture_status,
         "latest_capture_suspicious": latest_capture_suspicious,
-        "latest_capture_error": latest_capture_error,
-        "focused_app": context.get("focused_app"),
-        "focused_title": context.get("focused_title"),
-        "working_app": context.get("working_app"),
-        "working_title": context.get("working_title"),
-        "window_id": context.get("window_id"),
-        "capture_mode": context.get("capture_mode"),
-        "selection_reason": context.get("selection_reason"),
+        # This diagnostic does not run OCR; report only the current guard decision.
+        "current_capture_status": decision.status,
         "latest_log": latest_log_info,
         "images": image_usage(images_dir if images_dir is not None else get_images_dir()),
-        "top_windows": context.get("top_windows", []),
     }
 
 
@@ -174,12 +166,7 @@ def _print_human(report: dict[str, Any]) -> None:
     print(f"screen_recording_allowed: {report.get('screen_recording_allowed')}")
     print(f"latest_capture_status: {report.get('latest_capture_status') or '-'}")
     print(f"latest_capture_suspicious: {report.get('latest_capture_suspicious')}")
-    if report.get("latest_capture_error"):
-        print(f"latest_capture_error: {report.get('latest_capture_error')}")
-    print(f"focused: {report.get('focused_app') or '-'} / {report.get('focused_title') or '-'}")
-    print(f"working: {report.get('working_app') or '-'} / {report.get('working_title') or '-'}")
-    print(f"capture: {report.get('capture_mode') or '-'} / window_id={report.get('window_id') or '-'}")
-    print(f"reason: {report.get('selection_reason') or '-'}")
+    print(f"current_capture_status: {report.get('current_capture_status') or '-'}")
 
     latest_log = report.get("latest_log")
     if latest_log:
@@ -195,16 +182,6 @@ def _print_human(report: dict[str, Any]) -> None:
         print(f"images: {images['path']}")
         print(f"images_total: {images['total_bytes']} bytes ({images['file_count']} files)")
         print(f"images_oldest_date: {images['oldest_date'] or '-'}")
-
-    print("")
-    print("Top windows")
-    print("-----------")
-    for index, window in enumerate(report.get("top_windows", [])[:8], start=1):
-        owner = window.get("owner_name") or "-"
-        title = window.get("window_title") or "-"
-        layer = window.get("layer")
-        alpha = window.get("alpha")
-        print(f"{index}. {owner} / {title} / layer={layer} alpha={alpha}")
 
 
 def main() -> None:
