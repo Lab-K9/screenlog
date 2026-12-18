@@ -4,7 +4,7 @@
 #
 # Usage:
 #   ./start-background.sh              # デフォルト設定で起動
-#   ./start-background.sh --interval 60  # 60秒間隔で起動
+#   ./start-background.sh --flush-interval 300  # v2ログを5分ごとに分割
 
 set -euo pipefail
 

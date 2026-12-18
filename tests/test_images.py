@@ -20,7 +20,9 @@ from screenlog.images import (
 )
 from screenlog.logger import cleanup_old_logs
 from screenlog.ocr import OCRResult
-from screenlog.recorder import process_capture
+from screenlog.frames import SavedFrame, save_jpeg, thumbnail
+from screenlog.privacy import Decision, WindowTarget
+from screenlog.recorder import CaptureRecorder
 from screenlog.runtime import load_runtime_settings
 
 
@@ -133,120 +135,56 @@ class ImageSaveTests(unittest.TestCase):
             self.assertIsNone(store.last_path)
 
 
-class ImageCycleTests(unittest.TestCase):
-    def _run(self, store, *, idle_seconds=0, previous=None, ocr_text="hello", ts=TS):
-        return process_capture(
-            previous_entry=previous,
-            timestamp=ts,
-            window_context_provider=lambda: {
-                "working_app": "Codex",
-                "working_title": "Codex",
-                "window_id": 1,
-            },
-            screenshot_taker=lambda window_id=None: "/tmp/screenlog-test.png",
-            text_extractor=lambda path: OCRResult(text=ocr_text, confidence=0.9),
-            screenshot_deleter=lambda path: True,
-            screen_permission_checker=lambda: True,
-            idle_seconds_provider=lambda: idle_seconds,
-            image_store=store,
-        )
-
-    def test_log_entry_has_image_path(self):
+class InMemoryImageCycleTests(unittest.TestCase):
+    def test_thumbnail_and_downscale_use_real_synthetic_quartz_image(self):
         with TemporaryDirectory() as tmp:
-            store = ImageStore(
-                Path(tmp) / "images", encoder=stub_encoder, thumbnailer=lambda p: bytes(1024)
+            root = Path(tmp)
+            a = images_mod._load_cg_image(str(make_png(root / "source-a.png", 2000, 600)))
+            b = images_mod._load_cg_image(str(make_png(root / "source-b.png", 2000, 600, shade=125)))
+            first = Quartz.CGImageSourceCreateImageAtIndex(a, 0, None)
+            second = Quartz.CGImageSourceCreateImageAtIndex(b, 0, None)
+            self.assertFalse(images_mod.frames_similar(thumbnail(first), thumbnail(second)))
+            order = []
+            recorder = CaptureRecorder(
+                guard=lambda: Decision("ready", WindowTarget("org.example.synthetic", 2, 5, "Test")),
+                frame=lambda target: first,
+                thumbnail=thumbnail,
+                ocr=lambda image: order.append(Quartz.CGImageGetWidth(image)) or OCRResult("sample", 0.9),
+                save=lambda image, stamp: save_jpeg(image, stamp, root / "images"),
             )
-            result = self._run(store)
-            path = result.current_entry["image_path"]
-            self.assertTrue(Path(path).exists())
-            self.assertEqual(path, store.last_path)
-            # JSONLにシリアライズできる
+            result = recorder.sample(None, timestamp=TS)
+            self.assertEqual(order, [2000])
+            self.assertEqual(result.reason, "captured")
+            path = Path(result.current_entry["image_path"])
+            self.assertEqual(image_size(path), (1000, 300))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(list((root / "images").rglob("*.partial")), [])
             json.dumps(result.current_entry)
 
-    def test_similar_frame_reuses_previous_image_path(self):
+    def test_image_failure_retries_same_frame(self):
         with TemporaryDirectory() as tmp:
-            store = ImageStore(
-                Path(tmp) / "images", encoder=stub_encoder, thumbnailer=lambda p: bytes(1024)
+            root = Path(tmp)
+            attempts = []
+
+            def save(src, stamp):
+                attempts.append(stamp)
+                if len(attempts) == 1:
+                    raise OSError("private path")
+                return SavedFrame(str(root / "success.jpg"), bytes(src))
+
+            recorder = CaptureRecorder(
+                guard=lambda: Decision("ready", WindowTarget("org.example.synthetic", 2, 5, "Test")),
+                frame=lambda target: bytes(1024),
+                thumbnail=lambda frame: frame,
+                ocr=lambda image: OCRResult("example", 0.9),
+                save=save,
             )
-            first = self._run(store, ocr_text="a")
-            second = self._run(
-                store, ocr_text="b", previous=first.current_entry, ts=TS.replace(minute=1)
-            )
-            self.assertEqual(
-                second.current_entry["image_path"], first.current_entry["image_path"]
-            )
-            self.assertEqual(len(list((Path(tmp) / "images").rglob("*.jpg"))), 1)
-
-    def test_idle_cycle_saves_no_image(self):
-        with TemporaryDirectory() as tmp:
-            store = ImageStore(
-                Path(tmp) / "images", encoder=stub_encoder, thumbnailer=lambda p: bytes(1024)
-            )
-            result = self._run(store, idle_seconds=10_000)
-            self.assertNotIn("image_path", result.current_entry)
-            self.assertEqual(list((Path(tmp) / "images").rglob("*.jpg")), [])
-
-    def test_ocr_runs_on_full_size_before_downscale(self):
-        order = []
-
-        def extractor(path):
-            order.append("ocr")
-            return OCRResult(text="t", confidence=0.9)
-
-        def encoder(src, dest):
-            order.append("encode")
-            Path(dest).write_bytes(b"j")
-            return (1, 1)
-
-        with TemporaryDirectory() as tmp:
-            store = ImageStore(
-                Path(tmp) / "images", encoder=encoder, thumbnailer=lambda p: bytes(1024)
-            )
-            process_capture(
-                timestamp=TS,
-                window_context_provider=lambda: {"working_app": "A", "working_title": "B"},
-                screenshot_taker=lambda window_id=None: "/tmp/full.png",
-                text_extractor=extractor,
-                screenshot_deleter=lambda path: True,
-                screen_permission_checker=lambda: True,
-                idle_seconds_provider=lambda: 0,
-                image_store=store,
-            )
-        self.assertEqual(order, ["ocr", "encode"])
-
-    def test_image_save_failure_does_not_break_cycle(self):
-        def failing(src, dest):
-            raise OSError("disk full")
-
-        deleted = []
-        with TemporaryDirectory() as tmp:
-            store = ImageStore(
-                Path(tmp) / "images", encoder=failing, thumbnailer=lambda p: bytes(1024)
-            )
-            result = process_capture(
-                timestamp=TS,
-                window_context_provider=lambda: {"working_app": "A", "working_title": "B"},
-                screenshot_taker=lambda window_id=None: "/tmp/full.png",
-                text_extractor=lambda path: OCRResult(text="t", confidence=0.9),
-                screenshot_deleter=lambda path: deleted.append(path) or True,
-                screen_permission_checker=lambda: True,
-                idle_seconds_provider=lambda: 0,
-                image_store=store,
-            )
-        self.assertEqual(result.reason, "new")
-        self.assertEqual(result.current_entry["ocr_text"], "t")
-        self.assertEqual(result.current_entry["capture_status"], "ok")
-        self.assertIsNone(result.current_entry.get("image_path"))
-        self.assertEqual(deleted, ["/tmp/full.png"])
-
-    def test_store_that_raises_does_not_break_cycle(self):
-        class Boom:
-            def save(self, *a, **k):
-                raise RuntimeError("boom")
-
-        result = self._run(Boom())
-        self.assertEqual(result.reason, "new")
-        self.assertEqual(result.current_entry["capture_status"], "ok")
+            first = recorder.sample(None, timestamp=TS)
+            second = recorder.sample(first.current_entry, timestamp=TS.replace(minute=1))
+            self.assertEqual(first.reason, "image_write_failed")
+            self.assertNotIn("private path", str(first.current_entry))
+            self.assertEqual(second.reason, "captured")
+            self.assertEqual(len(attempts), 2)
 
 
 class ImageRetentionTests(unittest.TestCase):
@@ -319,7 +257,8 @@ class ImageDoctorTests(unittest.TestCase):
             (images_dir / "2026-09-20" / "a.jpg").write_bytes(b"x" * 100)
             (images_dir / "2026-10-01" / "b.jpg").write_bytes(b"x" * 50)
 
-            with patch("screenlog.doctor.get_window_context", return_value={}):
+            with patch("screenlog.doctor.WindowGuard.from_settings") as guard:
+                guard.return_value.return_value.status = "allowlist_required"
                 report = build_doctor_report(
                     now=datetime.fromisoformat("2026-10-01T10:00:00+09:00"),
                     latest_log_path=None,

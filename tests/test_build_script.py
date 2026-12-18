@@ -15,6 +15,15 @@ class BuildScriptTests(unittest.TestCase):
         self.assertLess(import_check, codesign_sign)
         self.assertLess(codesign_sign, signature_verify)
 
+    def test_bundle_imports_use_packaged_python_paths_without_build_framework(self):
+        script = Path("scripts/build-app.sh").read_text(encoding="utf-8")
+
+        self.assertIn("env -u DYLD_FRAMEWORK_PATH -u DYLD_LIBRARY_PATH", script)
+        self.assertIn('PYTHONHOME="$RESOURCES"', script)
+        self.assertIn("PYTHONNOUSERSITE=1", script)
+        self.assertIn('run_bundle_python -c "import objc;', script)
+        self.assertIn("import screenlog.menubar_app", script)
+
     def test_py2app_excludes_tkinter(self):
         setup_py = Path("setup.py").read_text(encoding="utf-8")
 

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 # デフォルト設定
-DEFAULT_INTERVAL = 60  # 1分
+DEFAULT_INTERVAL = 10
 DEFAULT_RETENTION_DAYS = 30
 DEFAULT_IMAGE_RETENTION_DAYS = 30  # 作業画面の画像の保持日数（文字ログとは独立）
 DEFAULT_FLUSH_INTERVAL = 300  # 5分
@@ -37,7 +37,10 @@ def get_config() -> dict:
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 user_config = json.load(f)
-            defaults.update(user_config)
+            if isinstance(user_config, dict):
+                defaults.update(user_config)
+            else:
+                print("Warning: ScreenLog config must be a JSON object")
         except (json.JSONDecodeError, OSError) as e:
             print(f"Warning: Could not read config file {CONFIG_FILE}: {e}")
 

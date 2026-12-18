@@ -16,6 +16,11 @@ if [ ! -x "$PYTHON_BIN" ]; then
     exit 1
 fi
 
+if ! "$PYTHON_BIN" -c 'import zlib; assert getattr(zlib, "__file__", None) is not None' 2>/dev/null; then
+    echo "py2app requires a Python build with a loadable zlib module. Create venv with macOS Framework Python 3.13."
+    exit 1
+fi
+
 rm -rf build dist
 "$PYTHON_BIN" setup.py py2app
 
@@ -31,11 +36,20 @@ fi
 mkdir -p "$TARGET"
 cp "$SOURCE"/*.py "$TARGET/"
 touch "$TARGET/__init__.py"
-"$APP_PATH/Contents/MacOS/python" -m compileall -q "$TARGET"
+"$PYTHON_BIN" -m compileall -q "$TARGET"
+# Do not load the builder's Python framework or user site when verifying the bundle.
+run_bundle_python() (
+    RESOURCES="$APP_PATH/Contents/Resources"
+    cd "$RESOURCES"
+    env -u DYLD_FRAMEWORK_PATH -u DYLD_LIBRARY_PATH \
+        -u DYLD_FALLBACK_FRAMEWORK_PATH -u DYLD_FALLBACK_LIBRARY_PATH \
+        PYTHONHOME="$RESOURCES" \
+        PYTHONPATH="$RESOURCES:$RESOURCES/lib/python$PY_VERSION:$RESOURCES/lib/python$PY_VERSION/lib-dynload" \
+        PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+        "$APP_PATH/Contents/MacOS/python" "$@"
+)
 
-PYTHONPATH="$APP_PATH/Contents/Resources/lib/python$PY_VERSION:$APP_PATH/Contents/Resources/lib/python$PY_VERSION/lib-dynload" \
-    PYTHONDONTWRITEBYTECODE=1 \
-    "$APP_PATH/Contents/MacOS/python" -c "import objc; import Vision; import Quartz; import ApplicationServices; from Foundation import NSURL; from AppKit import NSWorkspace; print('PyObjC imports ok')"
+run_bundle_python -c "import objc; import Vision; import Quartz; import ApplicationServices; import ScreenCaptureKit; from Foundation import NSURL; from AppKit import NSWorkspace; import screenlog.menubar_app; print('PyObjC imports ok')"
 
 CODESIGN_IDENTITY="${SCREENLOG_CODESIGN_IDENTITY:--}"
 if [ "$CODESIGN_IDENTITY" = "-" ]; then
