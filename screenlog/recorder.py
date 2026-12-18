@@ -18,6 +18,13 @@ class CaptureCycleResult:
     reason: str
 
 
+@dataclass(frozen=True)
+class SavedBaseline:
+    target: WindowTarget
+    probe_signature: bytes
+    entry: LogEntry
+
+
 def should_flush_entry(entry: LogEntry, timestamp: datetime, *, flush_interval_seconds: int) -> bool:
     start = datetime.fromisoformat(entry["start_time"])
     return (
@@ -35,7 +42,7 @@ class CaptureRecorder:
         self.ocr = ocr
         self.save = save
         self.flush_interval_seconds = flush_interval_seconds
-        self._baseline: tuple[WindowTarget, bytes, LogEntry] | None = None
+        self._baseline: SavedBaseline | None = None
 
     def reset(self):
         self._baseline = None
@@ -65,6 +72,12 @@ class CaptureRecorder:
             return checked.status
         return "target_changed" if checked.target != target else None
 
+    def _unchanged(self, previous, baseline: SavedBaseline, timestamp):
+        entry = baseline.entry.copy()
+        entry["start_time"] = entry["end_time"] = timestamp.astimezone().isoformat()
+        same_segment = previous is not None and previous.get("frame_id") == entry["frame_id"]
+        return self._advance(previous, entry, timestamp, reason="unchanged", continuous=same_segment)
+
     def sample(self, previous: LogEntry | None, *, timestamp: datetime) -> CaptureCycleResult:
         decision = self.guard()
         target = decision.target
@@ -85,14 +98,9 @@ class CaptureRecorder:
             signature = self.thumbnail(preview)
             if not signature:
                 return self._excluded(previous, timestamp, "probe_failed")
-            if self._baseline is not None:
-                last_target, last_signature, baseline_entry = self._baseline
-                if target == last_target and frames_similar(last_signature, signature):
-                    # Preserve the OCR and frame across rotations without encoding the same pixels again.
-                    entry = baseline_entry.copy()
-                    entry["start_time"] = entry["end_time"] = timestamp.astimezone().isoformat()
-                    same_segment = previous is not None and previous.get("frame_id") == entry["frame_id"]
-                    return self._advance(previous, entry, timestamp, reason="unchanged", continuous=same_segment)
+            baseline = self._baseline if self._baseline is not None and self._baseline.target == target else None
+            if baseline is not None and frames_similar(baseline.probe_signature, signature):
+                return self._unchanged(previous, baseline, timestamp)
 
             failure = "capture_failed"
             image = preview
@@ -103,6 +111,14 @@ class CaptureRecorder:
                 blocked = self._target_changed(target)
                 if blocked:
                     return self._excluded(previous, timestamp, blocked)
+                if baseline is not None:
+                    # A different preview resize must not trigger repeated OCR and JPEG encoding.
+                    failure = "probe_failed"
+                    normalized = self.thumbnail(image)
+                    if not normalized:
+                        return self._excluded(previous, timestamp, failure)
+                    if frames_similar(baseline.probe_signature, normalized):
+                        return self._unchanged(previous, baseline, timestamp)
             failure = "ocr_failed"
             result = self.ocr(image)
             blocked = self._target_changed(target)
@@ -126,7 +142,7 @@ class CaptureRecorder:
                 return self._excluded(previous, timestamp, failure)
             entry["image_path"] = saved.path
             entry["frame_id"] = uuid4().hex
-            self._baseline = target, saved.signature, entry
+            self._baseline = SavedBaseline(target, saved.probe_signature, entry)
             return self._advance(previous, entry, timestamp, reason="captured")
         except Exception:
             return self._excluded(previous, timestamp, failure)

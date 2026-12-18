@@ -32,6 +32,7 @@ class SyntheticSavedImage(str):
         result = super().__new__(cls, path)
         result.path = path
         result.signature = signature
+        result.probe_signature = signature
         return result
 
 

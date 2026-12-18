@@ -16,7 +16,14 @@ PROBE_MAX_PIXELS = 384
 @dataclass(frozen=True)
 class SavedFrame:
     path: str
-    signature: bytes
+    probe_signature: bytes
+
+
+def probe_dimensions(width: int, height: int) -> tuple[int, int]:
+    if max(width, height) <= PROBE_MAX_PIXELS:
+        return width, height
+    ratio = PROBE_MAX_PIXELS / max(width, height)
+    return max(1, round(width * ratio)), max(1, round(height * ratio))
 
 
 def _await_result(register, timeout: float = 2.0):
@@ -76,9 +83,8 @@ class WindowFrames:
             width, height = round(rect.size.width * scale), round(rect.size.height * scale)
             if not (0 < width <= 8192 and 0 < height <= 8192 and width * height <= 34_000_000):
                 return None
-            if probe and max(width, height) > PROBE_MAX_PIXELS:
-                ratio = PROBE_MAX_PIXELS / max(width, height)
-                width, height = max(1, round(width * ratio)), max(1, round(height * ratio))
+            if probe:
+                width, height = probe_dimensions(width, height)
             config = SCStreamConfiguration.alloc().init()
             config.setWidth_(width)
             config.setHeight_(height)
@@ -110,8 +116,25 @@ def _bitmap(image, width, height):
 
 
 def thumbnail(image) -> bytes:
+    import Quartz
+
+    # Give an original image the same resize stages as a WindowFrames probe.
+    original_size = Quartz.CGImageGetWidth(image), Quartz.CGImageGetHeight(image)
+    probe_size = probe_dimensions(*original_size)
+    if probe_size != original_size:
+        resized, buffer = _bitmap(image, *probe_size)
+        image = _bitmap_image(resized)
     ctx, pixels = _bitmap(image, THUMBNAIL_SIZE, THUMBNAIL_SIZE)
     return bytes(pixels)
+
+
+def _bitmap_image(ctx):
+    import Quartz
+
+    image = Quartz.CGBitmapContextCreateImage(ctx)
+    if image is None:
+        raise OSError("Cannot resize image")
+    return image
 
 
 def save_jpeg(image, timestamp, directory: Path) -> SavedFrame:
@@ -119,11 +142,10 @@ def save_jpeg(image, timestamp, directory: Path) -> SavedFrame:
     from Foundation import NSMutableData
 
     width, height = Quartz.CGImageGetWidth(image), Quartz.CGImageGetHeight(image)
+    probe_signature = thumbnail(image)
     if width > DOWNSCALE_MIN_WIDTH:
         ctx, pixels = _bitmap(image, round(width * DOWNSCALE_RATIO), round(height * DOWNSCALE_RATIO))
-        image = Quartz.CGBitmapContextCreateImage(ctx)
-        if image is None:
-            raise OSError("Cannot downscale image")
+        image = _bitmap_image(ctx)
     folder = directory / timestamp.strftime("%Y-%m-%d")
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     name = f"{timestamp:%H%M%S}_{uuid4().hex}.jpg"
@@ -138,11 +160,6 @@ def save_jpeg(image, timestamp, directory: Path) -> SavedFrame:
     )
     if not Quartz.CGImageDestinationFinalize(encoder):
         raise OSError("Cannot encode JPEG")
-    source = Quartz.CGImageSourceCreateWithData(data, None)
-    encoded = Quartz.CGImageSourceCreateImageAtIndex(source, 0, None) if source is not None else None
-    if encoded is None:
-        raise OSError("Cannot decode encoded JPEG")
-    signature = thumbnail(encoded)
     try:
         descriptor = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         with os.fdopen(descriptor, "wb") as stream:
@@ -150,4 +167,4 @@ def save_jpeg(image, timestamp, directory: Path) -> SavedFrame:
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
-    return SavedFrame(str(destination), signature)
+    return SavedFrame(str(destination), probe_signature)
