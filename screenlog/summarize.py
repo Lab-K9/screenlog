@@ -148,13 +148,13 @@ def _detect_fallback_idle_indices(entries: list[LogEntry] | list[dict]) -> set[i
     total = len(entries)
     i = 0
     while i < total:
-        if entries[i].get("idle"):
+        if entries[i].get("idle") or entries[i].get("segment_id"):
             i += 1
             continue
 
         distinct_prefixes: dict[str, None] = {}
         j = i
-        while j < total and not entries[j].get("idle"):
+        while j < total and not (entries[j].get("idle") or entries[j].get("segment_id")):
             prefix = _ocr_prefix(entries[j])
             if prefix not in distinct_prefixes and len(distinct_prefixes) >= IDLE_FALLBACK_MAX_DISTINCT_PREFIXES:
                 break
@@ -197,6 +197,8 @@ def _idle_breakdown(
     for index, entry in enumerate(entries):
         if entry.get("idle"):
             explicit_minutes += entry_duration(entry)
+        elif entry.get("recording_excluded"):
+            continue
         elif index in fallback_indices:
             fallback_minutes += entry_duration(entry)
         else:
@@ -494,7 +496,7 @@ def generate_raw_log(date: datetime | None = None, max_entries_per_block: int = 
     if date is None:
         date = datetime.now()
 
-    entries = read_log_entries(date)
+    entries = [entry for entry in read_log_entries(date) if not entry.get("recording_excluded")]
 
     if not entries:
         return f"## {date.strftime('%Y-%m-%d')} のScreenLog\n\n記録がありません。"

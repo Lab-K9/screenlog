@@ -2,6 +2,8 @@
 
 import json
 import fcntl
+import os
+import stat
 from pathlib import Path
 from datetime import datetime
 from typing import Any, Callable, NotRequired, TypedDict
@@ -37,6 +39,9 @@ class LogEntry(TypedDict):
     top_windows: NotRequired[list[dict[str, Any]]]
     idle: NotRequired[bool]
     image_path: NotRequired[str | None]
+    segment_id: NotRequired[str]
+    frame_id: NotRequired[str]
+    recording_excluded: NotRequired[bool]
 
 
 def get_log_dir() -> Path:
@@ -217,21 +222,23 @@ def write_log_entry(entry: LogEntry, log_file: Path | None = None) -> bool:
         else:
             log_file.parent.mkdir(parents=True, exist_ok=True)
 
-        # JSON行を作成（ensure_ascii=Falseで日本語を保持）
-        json_line = json.dumps(entry, ensure_ascii=False)
-
-        # 追記モードで書き込み
-        with open(log_file, "a", encoding="utf-8") as f:
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-            f.write(json_line + "\n")
-            f.flush()
-            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-
+        append_json_line(log_file, entry)
         return True
 
     except Exception as e:
         print(f"Failed to write log entry: {e}")
         return False
+
+
+def append_json_line(path: Path, row: dict) -> None:
+    line = json.dumps(row, ensure_ascii=False) + "\n"
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(path, flags, 0o600), "a", encoding="utf-8") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError("Expected a regular JSONL file")
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        stream.write(line)
+        stream.flush()
 
 
 def write_log_entries(
@@ -293,7 +300,7 @@ def read_log_entries(
     return entries
 
 
-def cleanup_old_logs(days: int = 30) -> int:
+def cleanup_old_logs(days: int = 30, *, directory: Path | None = None) -> int:
     """
     指定日数より古いログファイルを削除
 
@@ -306,7 +313,7 @@ def cleanup_old_logs(days: int = 30) -> int:
     from datetime import timedelta
 
     days = validate_retention_days(days)
-    log_dir = get_log_dir()
+    log_dir = get_log_dir() if directory is None else directory
     cutoff_date = datetime.now() - timedelta(days=days)
     deleted_count = 0
 
@@ -316,7 +323,7 @@ def cleanup_old_logs(days: int = 30) -> int:
             date_str = log_file.stem
             file_date = datetime.strptime(date_str, "%Y-%m-%d")
 
-            if file_date < cutoff_date:
+            if file_date.date() < cutoff_date.date():
                 log_file.unlink()
                 print(f"Deleted old log: {log_file.name}")
                 deleted_count += 1

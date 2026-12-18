@@ -31,6 +31,7 @@ OPTIONS = {
         'AppKit',
         'CoreFoundation',
         'ApplicationServices',
+        'ScreenCaptureKit',
     ],
     'includes': [
         'Quartz',
@@ -41,6 +42,7 @@ OPTIONS = {
         'Foundation',
         'rumps',
         'ApplicationServices',
+        'ScreenCaptureKit',
     ],
     'excludes': [
         'tkinter',

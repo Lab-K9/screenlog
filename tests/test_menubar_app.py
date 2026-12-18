@@ -40,3 +40,31 @@ class MenuBarAppStateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MenuBarMigrationTests(unittest.TestCase):
+    def test_stopped_reason_is_visible_and_setup_notice_is_local_and_once(self):
+        from unittest.mock import Mock
+
+        app = ScreenLogApp.__new__(ScreenLogApp)
+        app.enabled = True
+        app.last_capture_time = None
+        app.today_capture_count = 0
+        app.app_policy_status = "allowlist_required"
+        app._policy_notice_pending = True
+        app.status_item = Mock()
+        app.count_item = Mock()
+        app.update_icon = Mock()
+        with (
+            patch("screenlog.menubar_app.rumps.notification") as notice,
+            patch("screenlog.menubar_app.rumps.alert") as alert,
+        ):
+            app.update_status(None)
+            app.update_status(None)
+            app.show_recording_setup(None)
+
+        self.assertIn("停止", app.status_item.title)
+        self.assertIn("許可リスト未設定", app.status_item.title)
+        notice.assert_called_once()
+        self.assertIn("allowed_bundle_ids", alert.call_args.args[1])
+        self.assertIn("再起動", alert.call_args.args[1])

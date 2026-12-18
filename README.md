@@ -1,19 +1,19 @@
 # ScreenLog
 
-macOS上で動作する作業ログ自動生成ツール。スクリーンショットを定期的に取得し、ローカルOCRでテキスト化して保存する。
+本人が許可した作業窓を既定で10秒ごとに確認するmacOS用の記録ツール。最初の観測、窓の切り替え、大きな画面変化を縮小JPEGとローカルOCRで保存する。
 
 ## 特徴
 
 - **完全ローカル処理**: スクリーンショット・OCR処理はすべてローカルで完結（外部APIを使わない）
-- **自動記録**: 設定可能な間隔（デフォルト1分）でバックグラウンド動作
+- **差分記録**: ScreenCaptureKitで単一の窓を確認し、変化が小さければOCR・画像保存を省く
 - **診断可能な記録**: 空OCR・画面収録権限不足・メニューバーのみの疑いもログに残す
 - **日本語・英語対応**: macOS Vision Frameworkによる高精度OCR
 - **AI連携前提**: 蓄積されたログをAIに渡して作業時間をまとめられる
 
 ## 必要条件
 
-- macOS 12.0以降
-- Python 3.10以降
+- macOS 14.2以降
+- Python 3.13
 - 画面収録権限（Screen Recording）
 - アクセシビリティ権限（Accessibility）
 
@@ -54,22 +54,12 @@ open ~/Applications/ScreenLog.app
 CLI は開発・診断用として使う。
 
 ```bash
-# 起動スクリプトを使用（デフォルト: 1分間隔）
+# バックグラウンド起動、またはCLIで直接実行
 ./scripts/start-background.sh
-
-# キャプチャ間隔を指定して起動（秒単位）
-./scripts/start-background.sh --interval 60    # 1分間隔
-./scripts/start-background.sh --interval 300   # 5分間隔
-./scripts/start-background.sh --interval 600   # 10分間隔
-
-# または直接実行
 python -m screenlog.main
 
-# キャプチャ間隔を指定（秒）
-python -m screenlog.main -i 60
-
-# 同じ画面が続く場合も5分ごとにログを分割保存
-python -m screenlog.main -i 60 --flush-interval 300
+# 同じ画面が続く場合は5分ごとにv2ログを分割保存
+python -m screenlog.main --flush-interval 300
 
 # 1回だけキャプチャして終了
 python -m screenlog.main --once
@@ -78,12 +68,12 @@ python -m screenlog.main --once
 python -m screenlog.doctor
 
 # 設定をファイルに保存（次回以降のデフォルトになる）
-python -m screenlog.main -i 60 --flush-interval 300 --save-config
+python -m screenlog.main --flush-interval 300 --save-config
 ```
 
 ### 停止
 
-Macアプリ版はメニューバーの「終了」で停止。CLI直実行は `Ctrl+C`、バックグラウンド起動スクリプトは `./scripts/stop.sh` で停止する。
+Macアプリ版はメニューバーの「一時停止」で一時休止でき、「終了」で停止する。CLI直実行は `Ctrl+C`、バックグラウンド起動スクリプトは `./scripts/stop.sh` で停止する。
 
 ### ログの確認
 
@@ -97,51 +87,54 @@ cat ~/Library/Application\ Support/ScreenLog/logs/$(date +%Y-%m-%d).jsonl
 cat ~/Library/Application\ Support/ScreenLog/logs/$(date +%Y-%m-%d).jsonl | jq .
 ```
 
-## ログ形式
+## 記録する範囲の設定
 
-各エントリはJSON形式で1行ずつ保存される。
+`~/Library/Application Support/ScreenLog/config.json` に許可するBundle IDを追加して、ScreenLogを再起動する。初期状態では許可アプリが空で、画像・OCR・窓タイトルの保存は始まらない。以下はTextEditのみを許可する例。
 
 ```json
 {
-  "schema_version": 2,
-  "start_time": "2026-05-12T11:01:06+09:00",
-  "end_time": "2026-05-12T11:01:06+09:00",
-  "duration_minutes": 1,
-  "snapshot_count": 1,
-  "active_app": "Visual Studio Code",
-  "window_title": "main.py - MyProject",
-  "focused_app": "tldv",
-  "focused_title": "Floating recorder",
-  "working_app": "Visual Studio Code",
-  "working_title": "main.py - MyProject",
-  "capture_mode": "working_window",
-  "selection_reason": "first_non_excluded_visible_window",
-  "capture_status": "ok",
-  "capture_error": null,
-  "ocr_length": 56,
-  "is_suspicious": false,
-  "screen_recording_allowed": true,
-  "ocr_text": "def process_screenshot():\n    # スクリーンショットを処理する...",
-  "avg_ocr_confidence": 0.85,
-  "top_windows": []
+  "allowed_bundle_ids": ["com.apple.TextEdit"],
+  "excluded_bundle_ids": [],
+  "idle_threshold_seconds": 600,
+  "interaction_events": false,
+  "file_roots": [],
+  "excluded_file_paths": [],
+  "retention_days": 30,
+  "image_retention_days": 30
 }
 ```
 
-`active_app` / `window_title` は後方互換のため残しているが、v2では実作業の判定には `working_app` / `working_title` を使う。`focused_app` はmacOSが前面とみなしたアプリで、tldvなどの補助アプリが入る場合がある。
+旧版の設定に `allowed_bundle_ids` がない場合は、更新後の画面記録が停止する。メニューバーは「画面記録停止（許可リスト未設定）」を表示し、「画面記録を再開するには」から設定手順を確認できる。CLIにも同じ理由と設定ファイルの場所が出る。イベントには内容を含まない `allowlist_required` が残る。再開するには本人が許可するBundle IDを選んで設定に追加し、ScreenLogを再起動する。`[]` は明示的な停止設定として扱う。
 
-`image_path` は、そのエントリの画面を保存した縮小JPEGの絶対パス（画像保存が有効なサイクルで記録される。直前の保存画像とほぼ同じ画面なら、その画像のパス。保存に失敗した場合は `null`。idle エントリと画像保存導入前のログには無い）。
+旧設定に `"interval": 60` や `"retention_days": 400` がある場合、更新時に書き換えず、実行時もそれぞれ60秒間隔と400日のログ・イベント保持を適用する。10秒間隔を使う場合は、本人が `interval` を10に変更する。画像保持日数は `image_retention_days` で個別に設定する。
 
-## 作業画面の画像保存
+- 画面記録には macOSの「画面収録」と「アクセシビリティ」が必要。許可を確認できない場合は、内容を含まない状態行を残す。CLIの `--once` では画面確認を1回だけ行う。
+- 操作イベントを有効にするには `"interaction_events": true` に設定する。macOSの「入力監視」と「アクセシビリティ」が必要。許可した前面アプリで対象を確認できたマウスクリックについて、ボタン種別、Bundle ID、PID、窓IDを記録する。アクセシビリティ上でメニュー項目と確認できるクリックは `menu_item_click` になる。メニューコマンドが実行されたかは確認しない。入力内容、キー、クリップボード、クリック座標、項目ラベルは操作イベントに保存しない。
+- ファイルイベントを有効にするには `file_roots` に絶対ディレクトリを最大4個指定する。顧客隔離領域や機密ファイルはルートの外に置くか、`excluded_file_paths` に絶対パスで指定する。隠しファイル、既知の機密名・鍵ファイル、ScreenLogの保存先、シンボリックリンク、複数のハードリンクを持つファイル、別ボリュームへの境界は走査対象から外す。走査対象は、機密ファイルが混ざらない専用フォルダに絞る。
 
-OCR（原寸の画像で実行）のあと、画像を消さずに横幅を半分（例: 内蔵Retina 3024px → 1512px。原寸幅が1600px以下なら縮小しない）・JPEG品質70で `images/YYYY-MM-DD/HHMMSS.jpg` に保存する。
+## 取得と除外
 
-- 直前に保存した画像と画面がほぼ同じ（32x32グレースケールの平均絶対差が2.0未満）なら保存しない。
-- idle（無操作）中は撮影しないので画像も保存しない。
-- 保持期間は `config.json` の `image_retention_days`（既定30日、`--image-retention-days` で指定）。文字ログの `retention_days` とは独立で、期限切れの日付フォルダだけを起動時と日付変更時に削除する。
-- 保存に失敗しても撮影・OCR・ログ記録は続く（失敗はログ出力）。
-- `python -m screenlog.doctor`（`--json` も）で画像フォルダの合計容量・ファイル数・最古の日付を確認できる。
+- 既定の10秒間隔では前面アプリの切り替えを約1秒ごとに確認して早めに記録する。同一アプリ内の窓切り替えと画面変化は設定した観測間隔で確認する。10秒を超える間隔を設定した場合は、その間隔でアプリ切り替えも確認する。単一窓を長辺384px以下で確認し、32×32の色サムネイルを最後に保存した同じ窓と比べる。大きな変化がなければ原寸取得、JPEG生成、OCRを省く。取得除外、失敗、長い観測間隔の後は比較をやり直す。
+- 一時停止、離席、ロック、スリープ、システムの認証画面、セキュア入力、登録外・除外アプリでは内容の保存を止める。前面アプリと窓を特定できない場合、アクセシビリティ情報が不足する場合、観測中に対象が変わった場合も同様。画面全体への切り替えは行わない。アプリ内独自の認証画面や機密表示はOSで識別できない場合があるため、混在するアプリは許可リストから外す。Web表示領域を検出した場合は取得を中止する。
+- ファイルは画面の安全確認が通ったときに、10秒以上の間隔でメタデータを比較する。初めて見えたファイルは `appeared`、更新は `updated`、同じファイルを同一ルート内の別パスに観測した場合は `moved`、見えなくなった場合は `disappeared` と記録する。パスとファイルはプロセス稼働中だけ有効な不透明IDで示し、サイズと更新時刻を保存する。初回、除外や走査失敗の後は基準を作り直す。走査には時間・深さ・件数の上限がある。間隔内で完結した変更や、別ルートをまたぐ移動の対応付けは拾えない。
+- 観測間に消える表示、小さな画面変化、キー操作によるメニュー選択、対象を特定できないクリックは拾えない。許可窓に表示された入力中の通常テキストや、貼り付け後に表示された文字は画像・OCRに含まれることがある。音声は取得しない。
 
-`capture_status` は `ok` / `empty_ocr` / `suspicious_menu_only` / `screen_permission_denied` / `capture_failed` のいずれか。空OCRも診断目的で保存する。
+## ログ形式と照合
+
+保存先は `~/Library/Application Support/ScreenLog/` 配下。
+
+| 保存先 | 内容 |
+| --- | --- |
+| `events/YYYY-MM-DD.jsonl` | 画面確認、操作、ファイル比較、停止・再開、欠損の状態。新規フレームの行には許可窓のタイトル・OCR・画像への参照が入る。 |
+| `logs/YYYY-MM-DD.jsonl` | 日次サマリー向けの従来のv2形式。新しい行には `segment_id` と、画像がある場合は `frame_id` が付く。継続は終了時刻と観測回数を更新し、既定5分または区切りで保存する。 |
+| `images/YYYY-MM-DD/` | 縮小JPEG。継続中の同じフレームは1枚を参照する。横幅が1600pxを超える場合は幅を半分にする。 |
+| `tmp/` | 旧版の一時PNGを起動時に整理する。新しい画像確認とOCRの中間データはメモリ内で処理する。 |
+
+各イベントにはオフセット付きISO 8601の `observed_at`、プロセスごとの `session_id`、`sequence`、一意な `event_id` が付く。画面とv2ログは `segment_id` と `frame_id` でつなげられる。AI対話や会議ログと照合する場合は時刻をUTCにそろえ、近い観測のBundle IDや窓IDを補助に使う。ファイルイベントの時刻は観測時刻。上位設計は [Meeting CopilotのAI Context Workstation構想](https://github.com/Lab-K9/meeting-copilot/blob/main/docs/context-workstation/PROGRAM.md) を参照。
+
+`screen_probe` の `unchanged` は比較に成功したことを示す。取得不可や除外には個別の状態が入り、設定した確認間隔より5秒を超える遅れや時計の逆行は `screen_gap` になる。停止中や書き込みが失敗した時間は行が欠ける場合がある。欠けた時間は無変化として補完しない。
+
+文字ログとイベントは `retention_days`、画像は `image_retention_days` で起動時と日付切り替え時に削除する。既定はそれぞれ30日。画像の保持期間を短くした場合、ログから参照できなくなった画像が出る。従来の分単位サマリーは概算なので、短い切り替えの確認にはイベント時刻を使う。
 
 ## AIによる作業まとめ
 
@@ -189,7 +182,7 @@ python -m screenlog.doctor
 python -m screenlog.doctor --json
 ```
 
-`focused` はOS上の前面アプリ、`working` はScreenLogが実作業と判断したアプリを表す。両者がズレる場合でも、`working` が実作業に近ければ正常。
+`focused` はOS上の前面アプリ、`working` はScreenLogが実作業と判断したアプリを表す。診断は従来の窓候補も表示する。実際の保存状況は `events/` の状態で確認する。
 
 `health_status` が `screen_permission_denied` の場合は画面収録権限を確認する。`capture_unhealthy` の場合は直近の `latest_capture_status` / `latest_capture_suspicious` を確認する。`stale_log` の場合は常駐プロセス、flush interval、直近の `capture_status` を確認する。
 
@@ -200,7 +193,13 @@ venv/bin/python -m unittest discover -s tests -v
 venv/bin/python -m compileall screenlog
 ```
 
+MacBookでOrcaのみを試す場合の設定は、`allowed_bundle_ids` を `["com.stablyai.orca"]`、`interval` を `10`、`interaction_events` を `false`、`file_roots` を `[]` にする。撮影前にOrcaの前面窓を確認できた場合だけ、変化時に画像とOCRを保存する。Orcaの表示が `AXWebArea` と判定された場合は安全側で停止するため、MacBookでの撮影可否は実機試験で確認する。
+
+合成テストでは、他アプリの重なり・別モニター・前面切り替え・画面収録またはアクセシビリティの権限拒否を再現し、Orca以外の画像・OCR・タイトルを記録しないことを確認する。[旧設定での変更前後のメニュー表示（合成）](docs/evidence/menu-migration.png)
+
 ## ビルド
+
+`venv` は macOS Framework版のPython 3.13で作る。py2app 0.28.10は `zlib` が組み込みのスタンドアロン版Pythonではアプリを組み立てられない。
 
 ```bash
 ./scripts/build-app.sh
@@ -210,13 +209,13 @@ SCREENLOG_CODESIGN_IDENTITY="<Apple Developer ID identity>" SCREENLOG_REQUIRE_TE
 SCREENLOG_CODESIGN_IDENTITY="<Apple Developer ID identity>" SCREENLOG_EXPECTED_TEAM_ID="<Team ID>" ./scripts/build-app.sh
 ```
 
-`scripts/build-app.sh` は py2app ビルド、PyObjCTools 同梱、codesign 検証、PyObjC import 検証まで実行する。`SCREENLOG_REQUIRE_TEAM_ID=1` または `SCREENLOG_EXPECTED_TEAM_ID` を指定すると、Apple発行証明書由来の `TeamIdentifier` がないビルドを失敗扱いにできる。
+`scripts/build-app.sh` は py2app ビルド、PyObjCToolsの同梱、バンドル内Pythonだけでのimport確認、codesign検証まで実行する。`SCREENLOG_REQUIRE_TEAM_ID=1` または `SCREENLOG_EXPECTED_TEAM_ID` を指定すると、Apple発行証明書由来の `TeamIdentifier` がないビルドを失敗扱いにできる。
 
 個人利用ではApple Developer IDは必須ではない。安定運用では `install-local-app.sh` で同じパスに上書きし、同じローカル署名IDを使い続ける。
 
 ## 権限設定
 
-初回実行時に以下の権限を求められる：
+本人が許可範囲を設定したあと、常用する入口について必要な権限を確認する。
 
 1. **画面収録（Screen Recording）**
    - システム設定 > プライバシーとセキュリティ > 画面収録
@@ -227,23 +226,11 @@ SCREENLOG_CODESIGN_IDENTITY="<Apple Developer ID identity>" SCREENLOG_EXPECTED_T
    - システム設定 > プライバシーとセキュリティ > アクセシビリティ
    - 常用する `ScreenLog.app` を許可
 
+3. **入力監視（操作イベントを有効にした場合）**
+   - システム設定 > プライバシーとセキュリティ > 入力監視
+   - 設定を変更したらScreenLogを再起動する
+
 Macアプリを再ビルドして置き換える場合は、同じBundle IDと安定したコード署名を維持する。ad-hoc署名やローカル自己署名証明書では `TeamIdentifier` が `not set` になり、macOSの権限紐付けが不安定になりやすい。本番運用ではApple発行のDeveloper ID証明書を使い、`SCREENLOG_REQUIRE_TEAM_ID=1` 付きでビルドする。
-
-## ファイル構成
-
-```
-~/Library/Application Support/ScreenLog/
-├── logs/
-│   ├── 2024-12-21.jsonl
-│   ├── 2024-12-22.jsonl
-│   └── 2024-12-23.jsonl
-├── images/                   # 作業画面の縮小JPEG（image_retention_days 日で日付フォルダごと自動削除）
-│   └── 2024-12-23/
-│       └── 101530.jpg        # HHMMSS.jpg
-├── tmp/                      # 一時ファイル（自動削除）
-├── config.json               # interval / retention_days / image_retention_days / flush_interval
-└── summary-rules.json        # 推定プロジェクト・トピック辞書
-```
 
 ## ライセンス
 

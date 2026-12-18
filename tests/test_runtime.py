@@ -5,10 +5,10 @@ from screenlog.runtime import load_runtime_settings
 
 
 class RuntimeSettingsTests(unittest.TestCase):
-    def test_load_runtime_settings_defaults_to_one_minute_capture(self):
+    def test_load_runtime_settings_defaults_to_ten_second_probe(self):
         settings = load_runtime_settings({})
 
-        self.assertEqual(settings.interval, 60)
+        self.assertEqual(settings.interval, 10)
         self.assertEqual(settings.flush_interval, 300)
 
     def test_load_runtime_settings_reads_config_values(self):
